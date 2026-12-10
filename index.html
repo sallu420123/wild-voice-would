@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wild Voice World</title>
+
+<style>
+* { box-sizing: border-box; }
+body {
+  font-family: Arial,sans-serif;
+  background:
+linear-gradient(rgba(3,8,30,0.55),rgba(3,8,30,0.65)),
+url("login-bg.png") center center / cover fixed no-repeat;
+  margin:0;
+  padding:20px;
+  color:#222;
+}
+.container {
+  background:white;
+  max-width:550px;
+  margin:20px auto;
+  padding:22px;
+  border-radius:16px;
+  box-shadow:0 5px 25px rgba(0,0,0,.08);
+}
+h1,h2 { text-align:center; }
+input {
+  padding:13px;
+  width:100%;
+  margin:7px 0;
+  border:1px solid #ddd;
+  border-radius:8px;
+  font-size:15px;
+}
+button {
+  padding:12px 18px;
+  margin:5px 3px;
+  background:#1877f2;
+  color:white;
+  border:0;
+  border-radius:8px;
+  cursor:pointer;
+  font-size:14px;
+}
+.full { width:100%; }
+#authMessage,#voiceStatus {
+  padding:10px;
+  text-align:center;
+  overflow-wrap:anywhere;
+}
+#roomSection { display:none; }
+#messages {
+  height:180px;
+  overflow-y:auto;
+  text-align:left;
+  border:1px solid #ddd;
+  padding:12px;
+  margin:12px 0;
+  border-radius:8px;
+  background:#fafafa;
+}
+.voice-box {
+  background:#172033;
+  color:white;
+  padding:20px;
+  border-radius:14px;
+  margin-top:22px;
+}
+#voiceStatus { color:#9cff9c; }
+.online-box {
+  background:#26344c;
+  padding:15px;
+  border-radius:10px;
+  margin:15px 0;
+  text-align:left;
+}
+.online-heading {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+}
+.online-heading h3 { margin:0; }
+#userCount {
+  background:#1877f2;
+  padding:5px 10px;
+  border-radius:20px;
+}
+#onlineUsers {
+  padding:0;
+  margin:12px 0 0;
+  list-style:none;
+}
+#onlineUsers li {
+  padding:9px;
+  border-bottom:1px solid #44516a;
+}
+.online-dot {
+  color:#39df80;
+  margin-right:8px;
+}
+#remoteAudios audio { width:100%; }
+#micButton { background:#168b53; }
+#leaveButton { background:#e04444; }
+#logoutButton { background:#555; }
+.small-text {
+  color:#666;
+  font-size:13px;
+  text-align:center;
+}
+.divider {
+  text-align:center;
+  margin:15px 0;
+  color:#777;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container" id="loginSection">
+
+<h1>🌍 Wild Voice World</h1>
+<h2>Welcome</h2>
+
+<p class="small-text">Login or create your account.</p>
+
+<input id="email" type="email" placeholder="Email address">
+<input id="password" type="password" placeholder="Password">
+
+<button class="full" id="signupButton">Create Account</button>
+<button class="full" id="emailLoginButton">Login with Email</button>
+
+<div class="divider">OR</div>
+
+<button class="full" id="googleButton">Continue with Google</button>
+<button class="full" id="facebookButton">Continue with Facebook</button>
+
+<p id="authMessage">Please login to continue.</p>
+
+</div>
+
+<div class="container" id="roomSection">
+
+<h1>🌍 Wild Voice World</h1>
+
+<p id="welcomeUser" style="text-align:center;"></p>
+
+<button class="full" id="logoutButton">Logout</button>
+
+<hr>
+
+<h2>💬 Chat Room</h2>
+
+<input id="username" placeholder="Your name" readonly>
+
+<div id="messages"></div>
+
+<input id="message" placeholder="Type your message">
+
+<button id="sendButton">Send Message</button>
+
+<div class="voice-box">
+
+<h2>🎙️ Voice Chat Room</h2>
+<h3>Public Room</h3>
+
+<p id="voiceStatus">Connecting to server...</p>
+
+<div class="online-box">
+
+<div class="online-heading">
+<h3>🟢 Online Users</h3>
+<span id="userCount">0 Online</span>
+</div>
+
+<ul id="onlineUsers">
+<li>No users online</li>
+</ul>
+
+</div>
+
+<button id="joinButton">Join Voice Room</button>
+<button id="leaveButton">Leave Room</button>
+
+<p>🎤 Microphone</p>
+
+<button id="micButton">Mute Mic</button>
+
+<div id="remoteAudios"></div>
+
+</div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+
+<script>
+
+const socket = io();
+const $ = id => document.getElementById(id);
+
+let localStream = null;
+let micEnabled = true;
+let joined = false;
+
+const peerConnections = {};
+const pendingCandidates = {};
+
+const configuration = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" }
+  ]
+};
+
+socket.on("connect",()=>{
+  $("voiceStatus").textContent="Server connected.";
+  console.log("SERVER CONNECTED:",socket.id);
+});
+
+socket.on("connect_error",error=>{
+  $("voiceStatus").textContent="Server error: "+error.message;
+  console.error(error);
+});
+
+socket.on("disconnect",()=>{
+  $("voiceStatus").textContent="Server disconnected.";
+});
+
+$("sendButton").addEventListener("click",()=>{
+  const username=$("username").value.trim();
+  const message=$("message").value.trim();
+
+  if(!message)return;
+
+  socket.emit("chat message",{username,message});
+  $("message").value="";
+});
+
+socket.on("chat message",data=>{
+  const item=document.createElement("p");
+  item.textContent=data.username+": "+data.message;
+
+  $("messages").appendChild(item);
+  $("messages").scrollTop=$("messages").scrollHeight;
+});
+
+socket.on("room users",users=>{
+  const list=$("onlineUsers");
+  list.innerHTML="";
+
+  $("userCount").textContent=users.length+" Online";
+
+  if(users.length===0){
+    const item=document.createElement("li");
+    item.textContent="No users online";
+    list.appendChild(item);
+    return;
+  }
+
+  users.forEach(user=>{
+    const item=document.createElement("li");
+    const dot=document.createElement("span");
+
+    dot.className="online-dot";
+    dot.textContent="●";
+
+    item.appendChild(dot);
+    item.appendChild(document.createTextNode(user.name));
+
+    list.appendChild(item);
+  });
+});
+
+$("joinButton").addEventListener("click",startVoice);
+
+async function startVoice(){
+
+  if(joined)return;
+
+  const username=$("username").value.trim();
+
+  if(!username){
+    alert("Please login first.");
+    return;
+  }
+
+  if(!socket.connected){
+    alert("Server not connected.");
+    return;
+  }
+
+  try{
+
+    localStream=await navigator.mediaDevices.getUserMedia({audio:true});
+
+    joined=true;
+    micEnabled=true;
+
+    $("micButton").textContent="Mute Mic";
+    $("voiceStatus").textContent="Joining room...";
+
+    socket.emit("join voice room",username);
+
+  }catch(error){
+
+    console.error(error);
+
+    $("voiceStatus").textContent="Microphone error: "+error.message;
+
+    alert("Allow microphone permission: "+error.message);
+  }
+}
+
+function createPeerConnection(peerId){
+
+  if(peerConnections[peerId])return peerConnections[peerId];
+
+  const pc=new RTCPeerConnection(configuration);
+
+  peerConnections[peerId]=pc;
+
+  localStream.getTracks().forEach(track=>{
+    pc.addTrack(track,localStream);
+  });
+
+  pc.onicecandidate=event=>{
+
+    if(event.candidate){
+
+      socket.emit("voice signal",{
+        to:peerId,
+        signal:{
+          type:"candidate",
+          candidate:event.candidate
+        }
+      });
+    }
+  };
+
+  pc.ontrack=event=>{
+
+    let audio=$("remote-"+peerId);
+
+    if(!audio){
+
+      audio=document.createElement("audio");
+      audio.id="remote-"+peerId;
+      audio.autoplay=true;
+      audio.playsInline=true;
+
+      $("remoteAudios").appendChild(audio);
+    }
+
+    audio.srcObject=event.streams[0];
+
+    audio.play().catch(error=>console.log(error));
+
+    $("voiceStatus").textContent="Voice connected!";
+  };
+
+  pc.onconnectionstatechange=()=>{
+
+    if(pc.connectionState==="connected"){
+      $("voiceStatus").textContent="Voice connected!";
+    }
+
+    if(pc.connectionState==="failed"){
+      $("voiceStatus").textContent="Voice connection failed.";
+    }
+  };
+
+  return pc;
+}
+
+async function makeOffer(peerId){
+
+  const pc=createPeerConnection(peerId);
+
+  const offer=await pc.createOffer();
+
+  await pc.setLocalDescription(offer);
+
+  socket.emit("voice signal",{
+    to:peerId,
+    signal:{
+      type:"offer",
+      sdp:pc.localDescription
+    }
+  });
+}
+
+socket.on("existing users",async users=>{
+
+  for(const peerId of users){
+
+    try{
+      await makeOffer(peerId);
+    }catch(error){
+      console.error("OFFER ERROR:",error);
+    }
+  }
+});
+
+socket.on("user joined",user=>{
+  $("voiceStatus").textContent=user.name+" joined the room.";
+});
+
+socket.on("voice signal",async data=>{
+
+  try{
+
+    const peerId=data.from;
+    const signal=data.signal;
+
+    if(signal.type==="offer"){
+
+      const pc=createPeerConnection(peerId);
+
+      await pc.setRemoteDescription(
+        new RTCSessionDescription(signal.sdp)
+      );
+
+      const answer=await pc.createAnswer();
+
+      await pc.setLocalDescription(answer);
+
+      socket.emit("voice signal",{
+        to:peerId,
+        signal:{
+          type:"answer",
+          sdp:pc.localDescription
+        }
+      });
+
+      if(pendingCandidates[peerId]){
+
+        for(const candidate of pendingCandidates[peerId]){
+          await pc.addIceCandidate(
+            new RTCIceCandidate(candidate)
+          );
+        }
+
+        delete pendingCandidates[peerId];
+      }
+
+    }else if(signal.type==="answer"){
+
+      const pc=peerConnections[peerId];
+
+      if(pc){
+
+        await pc.setRemoteDescription(
+          new RTCSessionDescription(signal.sdp)
+        );
+
+        if(pendingCandidates[peerId]){
+
+          for(const candidate of pendingCandidates[peerId]){
+            await pc.addIceCandidate(
+              new RTCIceCandidate(candidate)
+            );
+          }
+
+          delete pendingCandidates[peerId];
+        }
+      }
+
+    }else if(signal.type==="candidate"){
+
+      const pc=peerConnections[peerId];
+
+      if(pc&&pc.remoteDescription){
+
+        await pc.addIceCandidate(
+          new RTCIceCandidate(signal.candidate)
+        );
+
+      }else{
+
+        if(!pendingCandidates[peerId]){
+          pendingCandidates[peerId]=[];
+        }
+
+        pendingCandidates[peerId].push(signal.candidate);
+      }
+    }
+
+  }catch(error){
+
+    console.error("VOICE SIGNAL ERROR:",error);
+  }
+});
+
+function removePeer(peerId){
+
+  if(peerConnections[peerId]){
+    peerConnections[peerId].close();
+    delete peerConnections[peerId];
+  }
+
+  delete pendingCandidates[peerId];
+
+  const audio=$("remote-"+peerId);
+
+  if(audio)audio.remove();
+}
+
+socket.on("user left",peerId=>{
+
+  removePeer(peerId);
+
+  $("voiceStatus").textContent="A user left the room.";
+});
+
+$("leaveButton").addEventListener("click",stopVoice);
+function stopVoice(){
+
+  if(joined){
+    socket.emit("leave voice room");
+  }
+
+  joined=false;
+
+  Object.keys(peerConnections).forEach(removePeer);
+
+  if(localStream){
+    localStream.getTracks().forEach(track=>track.stop());
+    localStream=null;
+  }
+
+  Object.keys(pendingCandidates).forEach(key=>{
+    delete pendingCandidates[key];
+  });
+
+  $("remoteAudios").innerHTML="";
+  $("voiceStatus").textContent="You are not connected";
+  $("micButton").textContent="Mute Mic";
+}
+
+window.stopVoice=stopVoice;
+
+$("micButton").addEventListener("click",()=>{
+
+  if(!localStream){
+    alert("First join the voice room.");
+    return;
+  }
+
+  micEnabled=!micEnabled;
+
+  localStream.getAudioTracks().forEach(track=>{
+    track.enabled=micEnabled;
+  });
+
+  $("micButton").textContent=micEnabled?"Mute Mic":"Unmute Mic";
+});
+
+</script>
+
+<script type="module">
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
+
+import {
+  getAuth,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  GoogleAuthProvider,
+  FacebookAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
+  updateProfile
+} from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDbvOs-DBWWWvKXAfhPfFYeJNEo97qNtrk",
+  authDomain: "voice-would.firebaseapp.com",
+  projectId: "voice-would",
+  storageBucket: "voice-would.firebasestorage.app",
+  messagingSenderId: "937885136291",
+  appId: "1:937885136291:web:fd8f1b363a7a41ea561616"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+
+const googleProvider = new GoogleAuthProvider();
+const facebookProvider = new FacebookAuthProvider();
+
+facebookProvider.addScope("email");
+
+function showMessage(message,color="black"){
+  const box=document.getElementById("authMessage");
+  box.textContent=message;
+  box.style.color=color;
+}
+
+// EMAIL SIGNUP
+
+document.getElementById("signupButton").addEventListener("click",async()=>{
+
+  const email=document.getElementById("email").value.trim();
+  const password=document.getElementById("password").value;
+
+  if(!email||!password){
+    showMessage("Enter email and password.","red");
+    return;
+  }
+
+  try{
+
+    showMessage("Creating account...");
+
+    const result=await createUserWithEmailAndPassword(
+      auth,email,password
+    );
+
+    const name=email.split("@")[0];
+
+    await updateProfile(result.user,{displayName:name});
+
+    showMessage("Account created successfully!","green");
+
+  }catch(error){
+
+    showMessage(error.message,"red");
+    console.error("SIGNUP ERROR:",error);
+  }
+});
+
+// EMAIL LOGIN
+
+document.getElementById("emailLoginButton").addEventListener("click",async()=>{
+
+  const email=document.getElementById("email").value.trim();
+  const password=document.getElementById("password").value;
+
+  if(!email||!password){
+    showMessage("Enter email and password.","red");
+    return;
+  }
+
+  try{
+
+    showMessage("Logging in...");
+
+    await signInWithEmailAndPassword(auth,email,password);
+
+    showMessage("Login successful!","green");
+
+  }catch(error){
+
+    showMessage(error.message,"red");
+    console.error("LOGIN ERROR:",error);
+  }
+});
+
+// GOOGLE LOGIN
+
+document.getElementById("googleButton").addEventListener("click",async()=>{
+
+  try{
+
+    showMessage("Opening Google login...");
+
+    await signInWithPopup(auth,googleProvider);
+
+  }catch(error){
+
+    showMessage(error.message,"red");
+    console.error("GOOGLE ERROR:",error);
+  }
+});
+
+// FACEBOOK LOGIN
+
+document.getElementById("facebookButton").addEventListener("click",async()=>{
+
+  try{
+
+    showMessage("Opening Facebook login...");
+
+    await signInWithPopup(auth,facebookProvider);
+
+  }catch(error){
+
+    showMessage(error.message,"red");
+    console.error("FACEBOOK ERROR:",error);
+  }
+});
+
+// LOGIN STATE
+
+onAuthStateChanged(auth,user=>{
+
+  if(user){
+
+    document.getElementById("loginSection").style.display="none";
+    document.getElementById("roomSection").style.display="block";
+
+    const name=
+      user.displayName ||
+      (user.email ? user.email.split("@")[0] : null) ||
+      "User";
+
+    document.getElementById("username").value=name;
+
+    document.getElementById("welcomeUser").textContent=
+      "Welcome, "+name;
+
+    console.log("USER LOGGED IN:",user.uid);
+
+  }else{
+
+    if(window.stopVoice){
+      window.stopVoice();
+    }
+
+    document.getElementById("roomSection").style.display="none";
+    document.getElementById("loginSection").style.display="block";
+
+    console.log("No user logged in.");
+  }
+});
+
+// LOGOUT
+
+document.getElementById("logoutButton").addEventListener("click",async()=>{
+
+  try{
+
+    if(window.stopVoice){
+      window.stopVoice();
+    }
+
+    await signOut(auth);
+
+    showMessage("You have logged out.","green");
+
+  }catch(error){
+
+    showMessage(error.message,"red");
+  }
+});
+
+// SAVE LOGIN SESSION
+
+try{
+
+  await setPersistence(auth,browserLocalPersistence);
+
+  console.log("Firebase connected successfully!");
+
+}catch(error){
+
+  console.error("PERSISTENCE ERROR:",error);
+  showMessage(error.message,"red");
+}
+
+</script>
+
+</body>
+</html>
